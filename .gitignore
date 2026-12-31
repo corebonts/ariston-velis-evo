@@ -1,0 +1,19 @@
+# ESPHome build artifacts and secrets
+.esphome/
+esphome/.esphome/
+secrets.yaml
+esphome/secrets.yaml
+*.bin
+*.elf
+*.map
+
+# PlatformIO / Python
+.pio/
+__pycache__/
+*.pyc
+.venv/
+
+# OS / Editor
+.DS_Store
+*.swp
+*~
