@@ -28,12 +28,27 @@ Looking at the **front** of `HMI-VEL` (`IC1` / `IC3` / buttons side) with `CN3` 
 
 - **`+12 V` rail (permanent power later — test under load first!):** **`CN1` Pin 6** (2nd pin from right on `CN1`) beeps `0 Ω` to `IC3` Pin 8 (`VIN`, top-right next to `C4`) and measures **`11.6 V` DC unloaded** vs `CN2` Pin 4 `GND`. Since this supply likely also drives the 12 V relay coils on `TFE-RL`, verify it stays stable while the heater is actively heating **and** ESP32 Wi-Fi is active before relying on permanent internal power.
 
-- **Connector pitch & recommended 5-pin JST-XH pigtail:** `CN2` uses **~2.0 mm pitch**, so standard **2.54 mm** JST-XH / Dupont headers will not plug directly onto `CN2`. The cleanest permanent approach is to solder 4 thin wires to `CN2` Pins 1–4 plus 1 wire to `CN1` Pin 6 (`+12V`) and crimp a single keyed **5-pin JST-XH (2.54 mm)** inline plug mating to the perfboard:
+- **Where to solder the `+12 V` wire:** the round test pad on the **back** of `HMI-VEL`, circled in red below. It is on the same rail as `CN1` Pin 6. Don't solder to `CN1`'s own contacts, because solder can creep into the connector.
+
+  ![Back of HMI-VEL with the +12 V test pad circled in red and CN2 pad 4 (GND) in yellow](images/hmi-vel-12v-pad.jpg)
+
+  Check the pad before soldering, as other board versions may differ. With the heater unplugged for at least 5 minutes, hold one probe on the pad:
+
+  | Other probe on | Should be |
+  |---|---|
+  | `CN1` Pin 6 | Beep |
+  | `IC3` Pin 8 | Beep |
+  | `CN2` Pin 4 (`GND`) | No steady beep |
+  | `CN2` Pin 3 (`+5V`) | No steady beep |
+
+  A brief chirp on the last two can just be capacitors charging. If either of the first two doesn't beep, don't use the pad. Solder quickly with thin, flexible wire, fix the wire to the board about 1 cm from the joint so the pad takes no strain, and insulate the joint.
+
+- **Connector pitch & recommended 5-pin JST-XH pigtail:** `CN2` uses **~2.0 mm pitch**, so standard **2.54 mm** JST-XH / Dupont headers will not plug directly onto `CN2`. The cleanest permanent approach is to solder 4 thin wires to `CN2` Pins 1–4 plus 1 wire to the `+12 V` pad above and crimp a single keyed **5-pin JST-XH (2.54 mm)** inline plug mating to the perfboard:
   1. `TX` (`CN2` Pin 1)
   2. `RX` (`CN2` Pin 2)
   3. `+5V` (`CN2` Pin 3 — level shifter pull-up only)
   4. `GND` (`CN2` Pin 4 — natural guard pin between `+5V` and `+12V`)
-  5. `+12V` (`CN1` Pin 6 through the inline fuse in section 4, `11.6 V` — feeds `LM2596 IN+`)
+  5. `+12V` (`+12 V` pad through the inline fuse in section 4, `11.6 V` — feeds `LM2596 IN+`)
 
 ---
 
@@ -89,10 +104,10 @@ TX PATH (ESP32 3.3 V TX2 -> Heater 4.7 V RX, uart_tx_inverted: "true"):
   1. Connect `LM2596 HW-411` `IN+` / `IN-` to a 12 V source on the bench **without the ESP32 connected**.
   2. Turn the blue potentiometer until `OUT+` measures **exactly `5.00 V` DC** on a multimeter.
   3. Lock the trimpot screw with a drop of glue / nail polish.
-  4. Wire `CN1` Pin 6 (`11.6 V`, through the fuse below and 5-pin JST-XH Pin 5) → `LM2596 IN+`, `CN2` Pin 4 (`GND`) → `LM2596 IN-`, and `LM2596 OUT+` (`5.0 V`) → ESP32 **`VIN`** (bottom-left pin). Optionally add a `100 µF` + `100 nF` decoupling cap across `VIN` / `GND`.
-- **`+12 V` fuse:** an inline 5×20 mm holder with a `T315mA` (slow-blow) glass fuse in the `+12 V` wire, as close to `CN1` Pin 6 as possible so it covers the whole cable run:
+  4. Wire the `+12 V` pad (`11.6 V`, through the fuse below and 5-pin JST-XH Pin 5) → `LM2596 IN+`, `CN2` Pin 4 (`GND`) → `LM2596 IN-`, and `LM2596 OUT+` (`5.0 V`) → ESP32 **`VIN`** (bottom-left pin). Optionally add a `100 µF` + `100 nF` decoupling cap across `VIN` / `GND`.
+- **`+12 V` fuse:** an inline 5×20 mm holder with a `T315mA` (slow-blow) glass fuse in the `+12 V` wire, as close to the `+12 V` pad as possible so it covers the whole cable run:
   ```text
-  CN1 Pin 6 ──[ inline holder, T315mA ]── J1 Pin 5 ── LM2596 IN+
+  +12 V pad ──[ inline holder, T315mA ]── J1 Pin 5 ── LM2596 IN+
   ```
   Cover the solder joints with heat-shrink and tie the holder so it can't touch the heater's boards or terminals. **Not tested:** the heater's `12 V` supply may be too weak to blow this fuse on a short.
 

@@ -196,8 +196,8 @@ Only if `CN2` remains completely unresponsive after all three checks:
 | **`2N2222A` NPN transistor** (TO-92, `E-B-C` flat face toward you) | 1 | **Inverting TX shifter** | Paired with `uart_tx_inverted: "true"` for a `0 V ↔ 5.0 V` TX swing (`MKE02` `VIH min = 3.25 V`). |
 | **1/4 W 1% metal-film resistors:** `4× 10 kΩ`, `1× 20 kΩ` | 5 | **5 V ↔ 3.3 V level shifting** | `10 kΩ / 20 kΩ` RX divider (`~3.06 V` with onboard `R5`), plus `10 kΩ` base/pull-down/pull-up resistors for `2N2222A` (or `4.7 kΩ` for the collector pull-up). |
 | **`LM2596` (`HW-411`) buck converter** | 1 | **Permanent 12 V → 5 V power** | Feeds ESP32 `VIN` from `+12V` (`CN1` Pin 6) after load-testing the 12 V rail. **Pre-adjust to `5.00 V` on the bench** and lock the trimpot before connecting the ESP32. |
-| **Inline 5×20 mm fuse holder + `T315mA` slow-blow glass fuse** | 1 | **`+12 V` cable protection** | Placed as close to `CN1` Pin 6 as possible. |
-| **5-pin JST-XH (2.54 mm) plug + header** | 1 | **Detachable harness pigtail** | `CN2` is ~2.0 mm pitch (narrower than 2.54 mm). Solder 4 thin wires to `CN2` Pins 1–4 + 1 wire to `CN1` Pin 6 and crimp a keyed 5-pin inline plug. |
+| **Inline 5×20 mm fuse holder + `T315mA` slow-blow glass fuse** | 1 | **`+12 V` cable protection** | Placed as close to the `+12 V` pad as possible. |
+| **5-pin JST-XH (2.54 mm) plug + header** | 1 | **Detachable harness pigtail** | `CN2` is ~2.0 mm pitch (narrower than 2.54 mm). Solder 4 thin wires to `CN2` Pins 1–4 + 1 wire to the `+12 V` pad (see [docs/WIRING.md](docs/WIRING.md)) and crimp a keyed 5-pin inline plug. |
 | **Perfboard (40 × 60 mm, 14 × 20 holes)** + female pin headers | 1 | **Carrier PCB** | Fits the 30-pin ESP32, level shifter, and JST-XH header (see [docs/PERFBOARD.md](docs/PERFBOARD.md)). |
 | **Decoupling capacitors** (`100 µF` + `100 nF`, optional) | 2 | **Power decoupling** | Across `5V`/`GND` at ESP32 `VIN` when using the buck converter. |
 
