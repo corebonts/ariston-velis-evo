@@ -421,8 +421,8 @@
 <text x="517" y="472" font-size="12" text-anchor="middle" fill="#fff" font-weight="700">1</text>
 <circle cx="426" cy="488" r="9" fill="#1f7a3d"/>
 <text x="426" y="492" font-size="12" text-anchor="middle" fill="#fff" font-weight="700">2</text>
-<circle cx="517" cy="504" r="9" fill="#1f7a3d"/>
-<text x="517" y="508" font-size="12" text-anchor="middle" fill="#fff" font-weight="700">2</text>
+<circle cx="487" cy="650" r="9" fill="#1f7a3d"/>
+<text x="487" y="654" font-size="12" text-anchor="middle" fill="#fff" font-weight="700">2</text>
 <circle cx="425" cy="215" r="9" fill="#7a3db8"/>
 <text x="425" y="219" font-size="12" text-anchor="middle" fill="#fff" font-weight="700">3</text>
 <circle cx="487" cy="590" r="9" fill="#7a3db8"/>
@@ -443,7 +443,7 @@
 <text x="628" y="248" font-size="14" text-anchor="start" fill="#1d2430" font-weight="400">GND: N5 to N9 to N13</text>
 <circle cx="609" cy="269" r="9" fill="#1f7a3d"/>
 <text x="609" y="273" font-size="12" text-anchor="middle" fill="#fff" font-weight="700">2</text>
-<text x="628" y="274" font-size="14" text-anchor="start" fill="#1d2430" font-weight="400">GND: K14 to N14</text>
+<text x="628" y="274" font-size="14" text-anchor="start" fill="#1d2430" font-weight="400">GND: K14 to M19, along column L</text>
 <circle cx="609" cy="295" r="9" fill="#7a3db8"/>
 <text x="609" y="299" font-size="12" text-anchor="middle" fill="#fff" font-weight="700">3</text>
 <text x="628" y="300" font-size="14" text-anchor="start" fill="#1d2430" font-weight="400">Heater RX: L5 to M17</text>

@@ -23,16 +23,17 @@ Local, cloud-free ESPHome integration for the **Ariston Velis Evo 80 EU** (LED c
 .
 ├── LICENSE                        # MIT License
 ├── README.md                      # Project overview & quickstart
-├── RESEARCH.md                    # Hardware IDs, CN2 pinout, protocol, inventory & checklist
+├── RESEARCH.md                    # Hardware IDs, CN2 pinout, protocol, test results & parts list
 ├── docs/
 │   ├── WIRING.md                  # Disassembly, CN2 table, 2N2222A + 5-resistor schematic & power notes
 │   ├── PERFBOARD.md               # Perfboard layout, bench checks & printable box
-│   └── images/                    # EXIF-stripped hardware reference photos (PCBs, ESP32)
+│   └── images/                    # EXIF-stripped hardware reference photos (PCBs, ESP32, finished build)
 ├── hardware/                      # Printable box: hood, sled & cable clamp (STL)
 └── esphome/
     ├── secrets.yaml.example       # Copy to esphome/secrets.yaml (gitignored)
     ├── common/
-    │   └── ariston_base.yaml      # Shared UART framing, checksums, read-only polling & telemetry
+    │   ├── ariston_base.yaml      # Shared UART framing, checksums, read-only polling & telemetry
+    │   └── chip_temperature.h     # ESP32 chip temperature reading
     ├── level-a-readonly.yaml      # Level A: Read-only build (no 0x33 write code)
     └── level-b-control.yaml       # Level B: Read + whitelisted write controls
 ```
