@@ -1,0 +1,72 @@
+# Level A — Strictly Read-Only Telemetry for Ariston Velis Evo 80
+#
+# Compiles ZERO 0x33 write code. Safe for initial CN2 bring-up and long-term passive monitoring.
+# Update `esp32:` board and `uart_rx_pin` / `uart_tx_pin` below to match your ESP32 board
+# (avoid UART0 boot-log pins so ROM boot output is never sent to the heater).
+
+substitutions:
+  device_name: ariston-velis-evo-80
+  friendly_name: "Ariston Velis Evo 80"
+  uart_rx_pin: GPIO16     # Via 10k / 20k voltage divider from CN2 Pin 1 (Heater TX, 4.7V)
+  uart_tx_pin: GPIO17     # Via 2N2222A inverting TX level shifter to CN2 Pin 2 (Heater RX, 4.7V)
+  uart_tx_inverted: "true"  # "true" for 1-NPN (2N2222A) TX shifter; set "false" for BSS138 module
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: -100
+    then:
+      - delay: 5s
+      - script.execute: poll_heater
+
+# Adjust to match your exact ESP32 (or ESP8266) board
+esp32:
+  board: esp32dev
+  cpu_frequency: 80MHz  # Ample for 9600 baud + Wi-Fi; a little less heat in the box
+  framework:
+    type: esp-idf
+
+# DEBUG required so UARTDebug::log_hex compiles in and prints raw TX/RX frames
+logger:
+  level: DEBUG
+
+packages:
+  ariston_base: !include common/ariston_base.yaml
+
+# Read-only views of heater settings (no write commands exist in Level A)
+binary_sensor:
+  - platform: template
+    id: power_state
+    name: "Power State"
+    device_class: power
+  - platform: template
+    id: eco_state
+    name: "ECO Mode State"
+  - platform: template
+    id: antilegionella_state
+    name: "Anti-legionella Enabled"
+
+sensor:
+  - platform: template
+    id: target_temperature
+    name: "Target Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+script:
+  - id: publish_power_state
+    then:
+      - lambda: 'id(power_state).publish_state(id(g_power));'
+  - id: publish_eco_state
+    then:
+      - lambda: 'id(eco_state).publish_state(id(g_eco));'
+  - id: publish_antilegionella_state
+    then:
+      - lambda: 'id(antilegionella_state).publish_state(id(g_antilegionella));'
+  - id: publish_target_temp
+    then:
+      - lambda: 'id(target_temperature).publish_state(id(g_target_temp_c));'

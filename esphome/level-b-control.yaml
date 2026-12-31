@@ -1,0 +1,234 @@
+# Level B — Read + Safe Write Control for Ariston Velis Evo 80
+#
+# Use ONLY after verifying Level A telemetry and TSAF readings on your physical unit.
+# Safety safeguards enforced in firmware:
+#   1. Only 4 whitelisted registers can be written: Power (0x2105), ECO (0x2106),
+#      Anti-legionella (0x210A), and Target Temp (0x2D79).
+#   2. Target Temp can only be one of the five values the front panel itself stores
+#      (40, 48, 58, 68, 77 °C for panel steps 40/50/60/70/80), and never above TSAF.
+#      Any other value is refused, not rounded.
+#   3. All switches use `restore_mode: DISABLED` and `optimistic: false` so an ESP reboot
+#      never alters heater state; Home Assistant only updates on confirmed 0x25 read-back.
+
+substitutions:
+  device_name: ariston-velis-evo-80
+  friendly_name: "Ariston Velis Evo 80"
+  uart_rx_pin: GPIO16     # Via 10k / 20k voltage divider from CN2 Pin 1 (Heater TX, 4.7V)
+  uart_tx_pin: GPIO17     # Via 2N2222A inverting TX level shifter to CN2 Pin 2 (Heater RX, 4.7V)
+  uart_tx_inverted: "true"  # "true" for 1-NPN (2N2222A) TX shifter; set "false" for BSS138 module
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: -100
+    then:
+      - delay: 5s
+      - script.execute: poll_heater
+
+# Adjust to match your exact ESP32 (or ESP8266) board
+esp32:
+  board: esp32dev
+  cpu_frequency: 80MHz  # Ample for 9600 baud + Wi-Fi; a little less heat in the box
+  framework:
+    type: esp-idf
+
+# DEBUG prints raw TX/RX frames; keep it until writes are proven, then INFO is enough
+logger:
+  level: DEBUG
+
+packages:
+  ariston_base: !include common/ariston_base.yaml
+
+switch:
+  - platform: template
+    id: power_switch
+    name: "Power"
+    optimistic: false
+    restore_mode: DISABLED
+    turn_on_action:
+      - script.execute:
+          id: send_write_byte
+          reg: 0x2105
+          val: 1
+    turn_off_action:
+      - script.execute:
+          id: send_write_byte
+          reg: 0x2105
+          val: 0
+
+  - platform: template
+    id: eco_switch
+    name: "ECO Mode"
+    optimistic: false
+    restore_mode: DISABLED
+    turn_on_action:
+      - script.execute:
+          id: send_write_byte
+          reg: 0x2106
+          val: 1
+    turn_off_action:
+      - script.execute:
+          id: send_write_byte
+          reg: 0x2106
+          val: 0
+
+  - platform: template
+    id: antilegionella_switch
+    name: "Anti-legionella"
+    optimistic: false
+    restore_mode: DISABLED
+    turn_on_action:
+      - script.execute:
+          id: send_write_byte
+          reg: 0x210A
+          val: 1
+    turn_off_action:
+      - script.execute:
+          id: send_write_byte
+          reg: 0x210A
+          val: 0
+
+# Raw value stored by the heater (e.g. 58.0 while the panel shows 60)
+sensor:
+  - platform: template
+    id: target_temperature
+    name: "Target Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+
+# The front panel's five steps. Mapping measured on HMI-VEL 000303006801 on 2026-12-29.
+select:
+  - platform: template
+    id: target_step
+    name: "Target Panel Step"
+    options: ["40 °C", "50 °C", "60 °C", "70 °C", "80 °C"]
+    optimistic: false
+    set_action:
+      - script.execute:
+          id: send_write_target_raw
+          raw: !lambda |-
+            switch (atoi(x.c_str())) {
+              case 40: return 400;
+              case 50: return 480;
+              case 60: return 580;
+              case 70: return 680;
+              case 80: return 770;
+              default: return 0;  // refused by send_write_target_raw
+            }
+
+script:
+  - id: publish_power_state
+    then:
+      - lambda: 'id(power_switch).publish_state(id(g_power));'
+  - id: publish_eco_state
+    then:
+      - lambda: 'id(eco_switch).publish_state(id(g_eco));'
+  - id: publish_antilegionella_state
+    then:
+      - lambda: 'id(antilegionella_switch).publish_state(id(g_antilegionella));'
+  - id: publish_target_temp
+    then:
+      - lambda: |-
+          id(target_temperature).publish_state(id(g_target_temp_c));
+          int raw = lroundf(id(g_target_temp_c) * 10.0f);
+          switch (raw) {
+            case 400: id(target_step).publish_state("40 °C"); break;
+            case 480: id(target_step).publish_state("50 °C"); break;
+            case 580: id(target_step).publish_state("60 °C"); break;
+            case 680: id(target_step).publish_state("70 °C"); break;
+            case 770: id(target_step).publish_state("80 °C"); break;
+            default:
+              ESP_LOGW("ariston", "Target %.1f °C is not a known panel step; Target Panel Step not updated", raw / 10.0f);
+          }
+
+  # Whitelisted 1-byte register writer (0x33) followed by mandatory read-back (0x25)
+  - id: send_write_byte
+    mode: queued
+    max_runs: 10
+    parameters:
+      reg: int
+      val: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (reg != 0x2105 && reg != 0x2106 && reg != 0x210A) {
+                ESP_LOGE("ariston", "Blocked write to non-whitelisted register 0x%04X", reg);
+                return false;
+              }
+              return true;
+          then:
+            - wait_until:
+                condition:
+                  lambda: 'return !id(tx_busy);'
+            - lambda: |-
+                uint8_t b_val = (val != 0) ? 0x01 : 0x00;
+                uint8_t lo = static_cast<uint8_t>(reg & 0xFF);
+                uint8_t hi = static_cast<uint8_t>((reg >> 8) & 0xFF);
+
+                id(tx_busy) = true;
+                id(last_tx_cmd) = 0x33;
+                id(last_tx_reg) = static_cast<uint16_t>(reg);
+                uint8_t frame[8] = {0xC3, 0x41, 0x33, 0x03, lo, hi, b_val, 0x00};
+                uint8_t sum = 0;
+                for (int i = 0; i < 7; i++) sum += frame[i];
+                frame[7] = sum;
+                id(uart_heater).write_array(frame, sizeof(frame));
+            - delay: 300ms
+            - lambda: |-
+                id(last_tx_cmd) = 0;
+                id(tx_busy) = false;
+                id(send_read_frame).execute({0x25, reg & 0xFF, (reg >> 8) & 0xFF});
+
+  # Target temperature writer (0x2D79, °C x 10) + mandatory read-back.
+  # Refuses anything but the five panel values, and refuses all writes until a valid
+  # TSAF (40..80 °C) has been read from the heater.
+  - id: send_write_target_raw
+    mode: queued
+    max_runs: 10
+    parameters:
+      raw: int
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (raw != 400 && raw != 480 && raw != 580 && raw != 680 && raw != 770) {
+                ESP_LOGE("ariston", "Blocked target write: %d is not a panel value", raw);
+                return false;
+              }
+              float ceiling = id(g_tsaf_max_c);
+              if (isnan(ceiling) || ceiling < 40.0f || ceiling > 80.0f) {
+                ESP_LOGE("ariston", "Blocked target write: valid TSAF not yet read; polling 0x2D60");
+                id(send_read_frame).execute({0x25, 0x60, 0x2D});
+                return false;
+              }
+              if (raw > lroundf(ceiling * 10.0f)) {
+                ESP_LOGE("ariston", "Blocked target write: %.1f °C is above TSAF %.1f °C", raw / 10.0f, ceiling);
+                return false;
+              }
+              return true;
+          then:
+            - wait_until:
+                condition:
+                  lambda: 'return !id(tx_busy);'
+            - lambda: |-
+                uint8_t v_lo = static_cast<uint8_t>(raw & 0xFF);
+                uint8_t v_hi = static_cast<uint8_t>((raw >> 8) & 0xFF);
+
+                id(tx_busy) = true;
+                id(last_tx_cmd) = 0x33;
+                id(last_tx_reg) = 0x2D79;
+                uint8_t frame[9] = {0xC3, 0x41, 0x33, 0x04, 0x79, 0x2D, v_lo, v_hi, 0x00};
+                uint8_t sum = 0;
+                for (int i = 0; i < 8; i++) sum += frame[i];
+                frame[8] = sum;
+                id(uart_heater).write_array(frame, sizeof(frame));
+            - delay: 300ms
+            - lambda: |-
+                id(last_tx_cmd) = 0;
+                id(tx_busy) = false;
+                id(send_read_frame).execute({0x25, 0x79, 0x2D});

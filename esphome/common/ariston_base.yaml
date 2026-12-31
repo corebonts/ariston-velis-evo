@@ -1,0 +1,405 @@
+# Shared read-only protocol & telemetry layer for Ariston Velis Evo (C3 UART protocol)
+#
+# Framing (9600 8N1, 5 V TTL logic via level shifter):
+#   ESP -> Heater: C3 41 <cmd> <len> <payload...> <sum_mod_256>
+#   Heater -> ESP: C3 14 <cmd> <len> <payload...> <sum_mod_256>
+#
+# Safety invariants enforced in this file:
+#   - `send_read_frame` ONLY permits read/init commands (0x52, 0x23, 0x25).
+#   - Any register address in 0x0000..0x0005 (known MCU-reset hazard) is blocked.
+#   - `0x33` write frames are NOT implemented here; Level A compiles zero write code.
+
+globals:
+  - id: tx_busy
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: last_tx_cmd
+    type: uint8_t
+    restore_value: no
+    initial_value: '0'
+  - id: last_tx_reg
+    type: uint16_t
+    restore_value: no
+    initial_value: '0'
+  - id: g_power
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: g_eco
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: g_antilegionella
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+  - id: g_target_temp_c
+    type: float
+    restore_value: no
+    initial_value: 'NAN'
+  - id: g_tsaf_max_c
+    type: float
+    restore_value: no
+    initial_value: 'NAN'
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${device_name}-fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+uart:
+  id: uart_heater
+  rx_pin: ${uart_rx_pin}
+  tx_pin:
+    number: ${uart_tx_pin}
+    inverted: ${uart_tx_inverted}
+  baud_rate: 9600
+  data_bits: 8
+  parity: NONE
+  stop_bits: 1
+  debug:
+    direction: BOTH
+    dummy_receiver: true
+    after:
+      timeout: 15ms
+      bytes: 64
+    sequence:
+      - lambda: |-
+          UARTDebug::log_hex(direction, bytes, ' ');
+          if (direction != uart::UART_DIRECTION_RX) return;
+          // Parse incoming C3 14 <cmd> <len> <payload...> <checksum> frames
+          for (size_t i = 0; i + 5 <= bytes.size(); i++) {
+            if (bytes[i] != 0xC3 || bytes[i + 1] != 0x14) continue;
+
+            uint8_t cmd = bytes[i + 2];
+            uint8_t len = bytes[i + 3];
+            if (i + 5 + len > bytes.size()) break;
+
+            uint8_t sum = 0;
+            for (size_t k = i; k < i + 4 + len; k++) sum += bytes[k];
+            if (sum != bytes[i + 4 + len]) {
+              ESP_LOGW("ariston", "Checksum mismatch on cmd 0x%02X", cmd);
+              continue;
+            }
+
+            if (cmd != id(last_tx_cmd)) continue;
+            const uint8_t *d = &bytes[i + 4];
+            uint16_t reg = id(last_tx_reg);
+            // Consume pending command so stale/late replies cannot match again
+            id(last_tx_cmd) = 0;
+
+            auto decode_temp = [&](size_t off) -> float {
+              int16_t raw = static_cast<int16_t>(d[off] | (d[off + 1] << 8));
+              return static_cast<float>(raw) / 10.0f;
+            };
+
+            if (cmd == 0x52) {
+              ESP_LOGI("ariston", "Init handshake acknowledged (len=%u)", len);
+            } else if (cmd == 0x23) {
+              switch (reg) {
+                case 0x1060:
+                  // Batch: 60 10, 68 13, 69 13, 6A 13, 6B 13, 43 51
+                  if (len == 12) {
+                    id(temp_average).publish_state(decode_temp(0));
+                    id(temp_right_bottom).publish_state(decode_temp(2));
+                    id(temp_right_top).publish_state(decode_temp(4));
+                    id(temp_left_bottom).publish_state(decode_temp(6));
+                    id(temp_left_top).publish_state(decode_temp(8));
+                  } else {
+                    ESP_LOGW("ariston", "0x23 0x1060 unexpected len=%u (expected 12)", len);
+                  }
+                  break;
+                case 0x4BD3:
+                  // Batch: D3 4B, C4 4B, D9 46, 5E 47, CB 4B, CC 4B
+                  if (len == 7) {
+                    id(antilegionella_active).publish_state(d[0] != 0);
+                    id(heating_active).publish_state(d[1] != 0);
+                    id(time_to_target).publish_state(d[3]);
+                  } else {
+                    ESP_LOGW("ariston", "0x23 0x4BD3 unexpected len=%u (expected 7)", len);
+                  }
+                  break;
+                case 0xD84B:
+                  // Batch: 4B D8, 5E D9, 5F D9, 6E 9E, 71 9E, 44 DC
+                  if (len == 12) {
+                    id(temp_displayed).publish_state(decode_temp(6));
+                  } else {
+                    ESP_LOGW("ariston", "0x23 0xD84B unexpected len=%u (expected 12)", len);
+                  }
+                  break;
+              }
+            } else if (cmd == 0x25) {
+              // Log raw 0x25 payload at INFO so register widths & limits are visible during bring-up
+              std::string hex;
+              char buf[4];
+              for (uint8_t k = 0; k < len; k++) {
+                snprintf(buf, sizeof(buf), "%02X ", d[k]);
+                hex += buf;
+              }
+              ESP_LOGI("ariston", "0x25 reg=0x%04X len=%u data=%s", reg, len, hex.c_str());
+
+              switch (reg) {
+                // 1-byte registers return 4 single bytes: [value, min, max, default]
+                case 0x2105:
+                  if (len == 4) {
+                    id(g_power) = (d[0] != 0);
+                    id(publish_power_state).execute();
+                  } else {
+                    ESP_LOGW("ariston", "0x25 0x2105 unexpected len=%u (expected 4)", len);
+                  }
+                  break;
+                case 0x2106:
+                  if (len == 4) {
+                    id(g_eco) = (d[0] != 0);
+                    id(publish_eco_state).execute();
+                  } else {
+                    ESP_LOGW("ariston", "0x25 0x2106 unexpected len=%u (expected 4)", len);
+                  }
+                  break;
+                case 0x210A:
+                  if (len == 4) {
+                    id(g_antilegionella) = (d[0] != 0);
+                    id(publish_antilegionella_state).execute();
+                  } else {
+                    ESP_LOGW("ariston", "0x25 0x210A unexpected len=%u (expected 4)", len);
+                  }
+                  break;
+                case 0x27DD:
+                  if (len == 4) {
+                    id(mode_register_raw).publish_state(d[0]);
+                  } else {
+                    ESP_LOGW("ariston", "0x25 0x27DD unexpected len=%u (expected 4)", len);
+                  }
+                  break;
+                // 2-byte temperature registers return 8 bytes: [val16, min16, max16, default16]
+                case 0x2D79:
+                  if (len == 8) {
+                    uint16_t val = static_cast<uint16_t>(d[0] | (d[1] << 8));
+                    id(g_target_temp_c) = static_cast<float>(val) / 10.0f;
+                    id(publish_target_temp).execute();
+                  } else {
+                    ESP_LOGW("ariston", "0x25 0x2D79 unexpected len=%u (expected 8)", len);
+                  }
+                  break;
+                case 0x2D60:
+                  if (len == 8) {
+                    uint16_t val = static_cast<uint16_t>(d[0] | (d[1] << 8));
+                    float tsaf = static_cast<float>(val) / 10.0f;
+                    if (tsaf >= 40.0f && tsaf <= 80.0f) {
+                      id(g_tsaf_max_c) = tsaf;
+                    } else {
+                      ESP_LOGW("ariston", "Ignoring out-of-range TSAF reading: %.1f °C", tsaf);
+                    }
+                    id(temp_tsaf_max).publish_state(tsaf);
+                  } else {
+                    ESP_LOGW("ariston", "0x25 0x2D60 unexpected len=%u (expected 8)", len);
+                  }
+                  break;
+              }
+            }
+            break;
+          }
+
+button:
+  - platform: restart
+    name: "Restart ESP"
+  - platform: template
+    name: "Poll Now"
+    on_press:
+      - script.execute: poll_heater
+
+binary_sensor:
+  - platform: template
+    id: heating_active
+    name: "Heating"
+    device_class: heat
+  - platform: template
+    id: antilegionella_active
+    name: "Anti-legionella Cycle Running"
+
+esphome:
+  includes:
+    - common/chip_temperature.h
+
+sensor:
+  # See chip_temperature.h for why this is not the internal_temperature platform
+  - platform: template
+    name: "ESP32 Chip Temperature"
+    device_class: temperature
+    state_class: measurement
+    unit_of_measurement: "°C"
+    accuracy_decimals: 1
+    entity_category: diagnostic
+    update_interval: 60s
+    lambda: 'return read_chip_temperature();'
+  # Live link quality, for choosing the mounting spot (check it with the cover on)
+  - platform: wifi_signal
+    name: "Wi-Fi Signal"
+    update_interval: 60s
+    entity_category: diagnostic
+  - platform: template
+    id: temp_average
+    name: "Average Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: temp_right_bottom
+    name: "Right Tank Bottom Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: temp_right_top
+    name: "Right Tank Top Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: temp_left_bottom
+    name: "Left Tank Bottom Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: temp_left_top
+    name: "Left Tank Top Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: temp_displayed
+    name: "Displayed Temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: temp_tsaf_max
+    name: "Max Safety Temperature (TSAF)"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: never
+  - platform: template
+    id: time_to_target
+    name: "Time to Target Temperature"
+    unit_of_measurement: "min"
+    device_class: duration
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: mode_register_raw
+    name: "Mode Register (0x27DD Raw)"
+    accuracy_decimals: 0
+    update_interval: never
+
+script:
+  # Read-only frame transmitter: only permits 0x52 (init), 0x23 (batch read), 0x25 (single read).
+  - id: send_read_frame
+    mode: queued
+    max_runs: 30
+    parameters:
+      payload: int[]
+    then:
+      - if:
+          condition:
+            lambda: |-
+              if (payload.empty()) return false;
+              uint8_t cmd = static_cast<uint8_t>(payload[0]);
+              if (cmd != 0x52 && cmd != 0x23 && cmd != 0x25) {
+                ESP_LOGE("ariston", "Blocked non-read command 0x%02X in send_read_frame", cmd);
+                return false;
+              }
+              // Guard against known MCU-reset registers 0x0000..0x0005
+              if ((cmd == 0x23 || cmd == 0x25) && payload.size() >= 3) {
+                for (size_t i = 1; i + 1 < payload.size(); i += 2) {
+                  uint16_t r = static_cast<uint16_t>((payload[i] & 0xFF) | ((payload[i + 1] & 0xFF) << 8));
+                  if (r <= 0x0005) {
+                    ESP_LOGE("ariston", "Blocked hazardous register 0x%04X", r);
+                    return false;
+                  }
+                }
+              }
+              return true;
+          then:
+            - wait_until:
+                condition:
+                  lambda: 'return !id(tx_busy);'
+            - lambda: |-
+                uint8_t cmd = static_cast<uint8_t>(payload[0]);
+                if ((cmd == 0x23 || cmd == 0x25) && payload.size() >= 3) {
+                  id(last_tx_reg) = static_cast<uint16_t>((payload[1] & 0xFF) | ((payload[2] & 0xFF) << 8));
+                } else {
+                  id(last_tx_reg) = 0;
+                }
+                id(tx_busy) = true;
+                id(last_tx_cmd) = cmd;
+
+                std::vector<uint8_t> frame;
+                frame.reserve(payload.size() + 4);
+                frame.push_back(0xC3);
+                frame.push_back(0x41);
+                frame.push_back(cmd);
+                frame.push_back(static_cast<uint8_t>(payload.size() - 1));
+                for (size_t i = 1; i < payload.size(); i++) {
+                  frame.push_back(static_cast<uint8_t>(payload[i] & 0xFF));
+                }
+                uint8_t sum = 0;
+                for (uint8_t b : frame) sum += b;
+                frame.push_back(sum);
+
+                id(uart_heater).write_array(frame.data(), frame.size());
+            - delay: 300ms
+            - lambda: |-
+                id(last_tx_cmd) = 0;
+                id(tx_busy) = false;
+
+  - id: poll_heater
+    mode: single
+    then:
+      - lambda: |-
+          // 1. Init handshake (safe to repeat in case heater restarted)
+          id(send_read_frame).execute({0x52, 0x02, 0x0B, 0x00});
+          // 2. Batch reads (0x23): tank NTCs, heating/status, displayed temp
+          id(send_read_frame).execute({0x23, 0x60, 0x10, 0x68, 0x13, 0x69, 0x13, 0x6A, 0x13, 0x6B, 0x13, 0x43, 0x51});
+          id(send_read_frame).execute({0x23, 0xD3, 0x4B, 0xC4, 0x4B, 0xD9, 0x46, 0x5E, 0x47, 0xCB, 0x4B, 0xCC, 0x4B});
+          id(send_read_frame).execute({0x23, 0x4B, 0xD8, 0x5E, 0xD9, 0x5F, 0xD9, 0x6E, 0x9E, 0x71, 0x9E, 0x44, 0xDC});
+          // 3. Single register reads (0x25): power, eco, anti-legionella, mode (0x27DD), target temp, TSAF max
+          id(send_read_frame).execute({0x25, 0x05, 0x21});
+          id(send_read_frame).execute({0x25, 0x06, 0x21});
+          id(send_read_frame).execute({0x25, 0x0A, 0x21});
+          id(send_read_frame).execute({0x25, 0xDD, 0x27});
+          id(send_read_frame).execute({0x25, 0x79, 0x2D});
+          id(send_read_frame).execute({0x25, 0x60, 0x2D});
+
+interval:
+  - interval: 15s
+    then:
+      - script.execute: poll_heater
