@@ -27,7 +27,7 @@ Local, cloud-free ESPHome integration for the **Ariston Velis Evo 80 EU** (LED c
 ├── docs/
 │   ├── WIRING.md                  # Disassembly, CN2 table, 2N2222A + 5-resistor schematic & power notes
 │   ├── PERFBOARD.md               # Perfboard layout, bench checks & printable box
-│   └── images/                    # EXIF-stripped hardware reference photos (PCBs, ESP32, finished build)
+│   └── images/                    # EXIF-stripped hardware reference photos (control panel, PCBs, ESP32, finished build)
 ├── hardware/                      # Printable box: hood, sled & cable clamp (STL)
 └── esphome/
     ├── secrets.yaml.example       # Copy to esphome/secrets.yaml (gitignored)

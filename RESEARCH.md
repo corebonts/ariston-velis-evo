@@ -5,6 +5,8 @@
 - **Model:** Ariston **Velis Evo 80 EU** (standard LED panel, non-Plus, non-Wi-Fi)
 - **Front Panel:** Radial blue LED temperature dots (`40°` / `50°` / `60°` / `70°` / `80°`), tactile `+` / `-` buttons, `ECO` button, `Power` button, `READY` shower icon.
 
+![Ariston Velis Evo 80 control panel with the 40 and 50 steps lit](docs/images/control-panel.jpg)
+
 - **Confirmed PCBs (from physical inspection):**
   - **HMI / Display & Control PCB:** Ariston `65116357` — Thermowatt/Bitron **`HMI-VEL`**, sticker **`000303006801`**, `660060124902 - HMI-VEL 06.02.01`, **`SAFETY SW 01.04.10`** (same safety SW version as Velis Evo Plus!), silkscreen **`740190023403 - HMI-VEL`** / **`15010138_04`**.
     - **MCU (`IC1`):** NXP Kinetis **MKE02ZxxVLD4** (44-pin LQFP) with external crystal `QZ1` on Pins 9–10 (`EXTAL`/`XTAL`).
