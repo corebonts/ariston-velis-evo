@@ -4,6 +4,8 @@ Local, cloud-free ESPHome integration for the **Ariston Velis Evo 80 EU** (LED c
 
 > **Status: Levels A and B work on real hardware (2026-12-30).** `HMI-VEL` (`000303006801`) answers `C3` frames on `CN2`: all 10 read requests got valid replies, and the Power, ECO and target readings followed the front panel. Writes for Power, ECO, Anti-legionella and the target were accepted, read back correctly and matched the panel. Target steps 40, 70 and 80 have not been written yet, and long-term stability is unproven. See [RESEARCH.md](RESEARCH.md#7-first-level-a-verification--troubleshooting-cn2) for the results and [docs/WIRING.md](docs/WIRING.md) for the wiring.
 
+> **Unofficial project.** It is not affiliated with, endorsed by or supported by Ariston. "Ariston" and "Velis" are trademarks of their owner and are used only to identify the compatible hardware. Opening the heater and connecting to `CN2` can void your warranty and may damage the appliance or cause injury. You do this at your own risk.
+
 ## Two-Stage Design
 
 - **Level A (`esphome/level-a-readonly.yaml`) — Strictly Read-Only**
