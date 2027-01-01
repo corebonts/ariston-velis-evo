@@ -42,6 +42,20 @@ globals:
     type: float
     restore_value: no
     initial_value: 'NAN'
+  # Estimated energy used for heating, kept across restarts
+  - id: g_energy_wh
+    type: double
+    restore_value: yes
+    initial_value: '0'
+  # Previous heating status reply, for integrating energy over time
+  - id: g_heating_last_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: '0'
+  - id: g_heating_last_on
+    type: bool
+    restore_value: no
+    initial_value: 'false'
 
 wifi:
   ssid: !secret wifi_ssid
@@ -127,6 +141,7 @@ uart:
                   if (len == 7) {
                     id(antilegionella_active).publish_state(d[0] != 0);
                     id(heating_active).publish_state(d[1] != 0);
+                    id(update_energy_estimate).execute(d[1] != 0);
                     id(time_to_target).publish_state(d[3]);
                   } else {
                     ESP_LOGW("ariston", "0x23 0x4BD3 unexpected len=%u (expected 7)", len);
@@ -306,6 +321,23 @@ sensor:
     state_class: measurement
     accuracy_decimals: 1
     update_interval: never
+  # Estimated from heating time x heating_power_w, see RESEARCH.md section 7
+  - platform: template
+    id: estimated_power
+    name: "Estimated Heating Power"
+    unit_of_measurement: "W"
+    device_class: power
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    id: estimated_energy
+    name: "Estimated Energy"
+    unit_of_measurement: "kWh"
+    device_class: energy
+    state_class: total_increasing
+    accuracy_decimals: 3
+    update_interval: never
   - platform: template
     id: time_to_target
     name: "Time to Target Temperature"
@@ -321,6 +353,24 @@ sensor:
     update_interval: never
 
 script:
+  # Estimates power and energy from heating time; nothing here is measured.
+  # Gaps over 60 s (lost replies) are not counted, as the heating state was unknown.
+  - id: update_energy_estimate
+    parameters:
+      heating: bool
+    then:
+      - lambda: |-
+          const float watts = ${heating_power_w};
+          const uint32_t now = millis();
+          const uint32_t elapsed = now - id(g_heating_last_ms);
+          if (id(g_heating_last_on) && elapsed <= 60000) {
+            id(g_energy_wh) += static_cast<double>(watts) * elapsed / 3600000.0;
+          }
+          id(g_heating_last_ms) = now;
+          id(g_heating_last_on) = heating;
+          id(estimated_power).publish_state(heating ? watts : 0.0f);
+          id(estimated_energy).publish_state(id(g_energy_wh) / 1000.0);
+
   # Read-only frame transmitter: only permits 0x52 (init), 0x23 (batch read), 0x25 (single read).
   - id: send_read_frame
     mode: queued

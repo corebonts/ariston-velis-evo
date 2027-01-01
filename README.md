@@ -9,6 +9,7 @@ Local, cloud-free ESPHome integration for the **Ariston Velis Evo 80 EU** (LED c
 - **Level A (`esphome/level-a-readonly.yaml`) — Strictly Read-Only**
   - Compiles **zero** write (`0x33`) code.
   - Reads all 4 tank NTC thermistors (left/right × bottom/top), average temp, panel temp, target temp, `TSAF` max temp, heating state, minutes to target (read `0` even while heating in our tests, see [RESEARCH.md](RESEARCH.md#time-to-target-reads-zero-2026-12-31)), power, ECO, and anti-legionella state.
+  - Estimates heating power and energy from heating time × `heating_power_w` (default `1500`). This is not a measurement: real power changes with the square of the mains voltage, and standby use is not counted. If you have a meter, set the value it shows while heating.
 - **Level B (`esphome/level-b-control.yaml`) — Read + Safe Write**
   - Adds Home Assistant control for **Power**, **ECO**, **Anti-legionella**, and **Target Temperature**.
   - **Safety-first guarantees:**

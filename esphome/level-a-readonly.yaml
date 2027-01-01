@@ -10,6 +10,7 @@ substitutions:
   uart_rx_pin: GPIO16     # Via 10k / 20k voltage divider from CN2 Pin 1 (Heater TX, 4.7V)
   uart_tx_pin: GPIO17     # Via 2N2222A inverting TX level shifter to CN2 Pin 2 (Heater RX, 4.7V)
   uart_tx_inverted: "true"  # "true" for 1-NPN (2N2222A) TX shifter; set "false" for BSS138 module
+  heating_power_w: "1500"  # Used for the energy estimate; set to the watts a meter shows while heating
 
 esphome:
   name: ${device_name}
