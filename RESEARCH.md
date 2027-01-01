@@ -195,11 +195,27 @@ displayed = raw, low-pass filtered with a time constant of about 9 minutes
 - **Standby electronics** are not included: the meter showed `0.0 W` between runs, which is below what it can resolve.
 - **Do not calculate energy from the thermistors.** During short reheats they rise 2–3 times faster than 1.6 kW could heat the whole tank volume.
 
+**Estimated energy sensor.** The firmware counts heating time × `heating_power_w`; it measures nothing.
+
+- **Voltage is the main error.** The element behaves like a fixed resistance of about `36.2 Ω` (`240.9 V` / `6.647 A`), so power is `V² / 36.2`:
+
+  | Voltage while heating | Real power | Estimate set to 1601 W reads |
+  |---|---|---|
+  | 207 V (230 V − 10 %) | 1182 W | 35 % too high |
+  | 230 V | 1460 W | 10 % too high |
+  | 240.9 V | 1601 W | correct |
+  | 253 V (230 V + 10 %) | 1766 W | 9 % too low |
+
+- **More precise option:** if Home Assistant has a live mains voltage sensor, calculate `V² / 36.2` there while "Heating" is on. Measure the resistance of your own unit first.
+- **Not counted:** standby electronics, heating while the ESP32 is off, and gaps of more than 60 s without a heater reply.
+- **Storage:** the total is kept in flash and written at most once a minute, only while it changes. Even non-stop heating would take centuries to wear out the 448 KB storage area (assuming 100,000 erase cycles). A sudden power cut loses about the last minute; a full flash erase resets the total to 0.
+- **No reset button, on purpose.** Use a Utility Meter helper in Home Assistant for daily or monthly totals.
+
 **Open questions:**
 
 - Switching points for other targets. With target `48` and ECO off, one run stopped at an average of about 51.8 °C.
 - ECO behavior. With target `48` and ECO on, one idle run went from about 43.1 to 46.2 °C, while the stored target stayed at `48`. Another run during water use stopped at about 40 °C and does not fit.
-- What drives the display offset. It stayed at zero for about 12 hours, then grew slowly to about 2.1 °C. Switching ECO off did not change it right away.
+- What drives the display offset. It stayed at zero for about 12 hours, then grew by 0.1–0.2 °C per hour to about 2.1 °C. Switching ECO off did not change it right away.
 
 ### First Live Test Pass Criteria (USB Power Bank, `12 V` Wire Disconnected)
 Hold off on Level B until all four checks pass in the Level A `DEBUG` log:
