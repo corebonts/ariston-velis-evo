@@ -83,8 +83,8 @@ Confirmed byte-identical across Velis 80 Wi-Fi and Velis Evo Plus 100 EU:
 |---|---|---|---|---|---|
 | `68 13` / `69 13` | Right tank bottom / top NTC | °C × 10 | Yes | — | Cold inlet tank |
 | `6A 13` / `6B 13` | Left tank bottom / top NTC | °C × 10 | Yes | — | Hot outlet tank |
-| `60 10` | Average of 4 thermistors | °C × 10 | Yes | — | — |
-| `6E 9E` | Panel-displayed temp | °C × 10 | Yes | — | Populated (`48.4 °C` seen) |
+| `60 10` | Average of 4 thermistors | °C × 10 | Yes | — | Heating follows this value, not `6E 9E` (Section 7) |
+| `6E 9E` | Panel-displayed temp | °C × 10 | Yes | — | Populated (`48.4 °C` seen); weighted and smoothed (Section 7) |
 | `79 2D` | Target (set) temperature | °C × 10 | Yes | Yes (`0x33`) | **Panel steps are stored as `40` / `48` / `58` / `68` / `77 °C`** (Section 7). Level B refuses any other value, anything above `TSAF`, and all writes until `TSAF` is read |
 | `60 2D` | Max temperature (`TSAF`) | °C × 10 | Yes | No (read-only) | Factory safety ceiling; `80.0 °C` here |
 | `C4 4B` | Heating active | 1 byte | Yes | — | `!= 0` = heating; followed target changes |
@@ -162,6 +162,44 @@ Eight writes, one from a test script and seven from Home Assistant. Each was con
 - **Decoding:** we read the fourth byte, `d[3]`, as [`ariston-esp32`](https://github.com/andrei-marinache/ariston-esp32) does on an Evo Plus 100. Its author reports on [Elektroda](https://www.elektroda.com/rtvforum/topic4148462-60.html) (about 700 frames) that this byte ranged from `0` to `105` minutes.
 - **Cause:** unknown. It may be a model or firmware difference, or a condition not met during these captures.
 - **Decision:** keep the sensor, and check its Home Assistant history for non-zero values over further heating cycles.
+
+### Heating Logic, Displayed Temperature & Idle Loss (2027-01-01)
+Derived from about 27 hours of Home Assistant history plus an energy meter on the heater's supply. These are fits to one unit, not Ariston documentation.
+
+**Heating start and stop.** With target `40` and ECO off, heating follows the average of the four thermistors (`60 10`), not the displayed temperature:
+
+| Run | Average at start | Average at stop | Displayed at start | Duration |
+|---|---|---|---|---|
+| 1 | 42.4 °C | 45.0 °C | 43.0 °C | 3 min 30 s |
+| 2 | 42.4 °C | 45.0 °C | 40.8 °C | 4 min 45 s |
+| 3 | 42.4 °C | 45.0 °C | 39.4 °C | 5 min 15 s |
+
+- The switching points lie above the stored target of `40 °C`.
+- All idle reheats warmed only the right tank. The left (outlet) tank kept cooling, even when it was the colder one.
+
+**Displayed temperature (`6E 9E`):**
+
+```
+raw       = 0.75 × mean(left bottom, left top) + 0.25 × mean(right bottom, right top) − offset
+displayed = raw, low-pass filtered with a time constant of about 9 minutes
+```
+
+- With the offset at zero, this matched the idle readings to about 0.05 °C.
+- The filter usually restarts from the raw value when heating switches on or off, so the display can jump by 1–3 °C.
+- The offset is not constant: values between 0 and about 2.5 °C were seen. Its cause is unknown.
+
+**Power and idle loss:**
+
+- **Heating power:** `1601 W` at `240.9 V` (nominal 1.5 kW). Logged heating time × 1601 W gave 0.220 and 0.360 kWh; the meter showed 0.22 and 0.36 kWh.
+- **Idle loss:** about `21 W` (0.5 kWh/day) with the water averaging 44 °C and the room at 22 °C, over two full reheat cycles without water use. Ariston's 1.32 kWh/24 h at 65 °C would predict about 27 W.
+- **Standby electronics** are not included: the meter showed `0.0 W` between runs, which is below what it can resolve.
+- **Do not calculate energy from the thermistors.** During short reheats they rise 2–3 times faster than 1.6 kW could heat the whole tank volume.
+
+**Open questions:**
+
+- Switching points for other targets. With target `48` and ECO off, one run stopped at an average of about 51.8 °C.
+- ECO behavior. With target `48` and ECO on, one idle run went from about 43.1 to 46.2 °C, while the stored target stayed at `48`. Another run during water use stopped at about 40 °C and does not fit.
+- What drives the display offset. It stayed at zero for about 12 hours, then grew slowly to about 2.1 °C. Switching ECO off did not change it right away.
 
 ### First Live Test Pass Criteria (USB Power Bank, `12 V` Wire Disconnected)
 Hold off on Level B until all four checks pass in the Level A `DEBUG` log:
